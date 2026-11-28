@@ -4,10 +4,11 @@ Menu bar CPU, memory and temperature warnings for macOS, built only with Apple's
 
 - **Hidden normally.** Appears in the menu bar only while something runs high, showing just that reading (e.g. `CPU95%` or `91°`), then goes away when it's back to normal
 - Shows when (readings every 2 s, must last a few seconds so short spikes are ignored):
-  - **CPU** above 80% for 6 s; hides after 6 s below 60%
+  - **CPU** above 80% for 30 s (ignores app launches and short bursts); hides after 6 s below 60%
   - **Memory** when macOS reports memory pressure (or 90%+ used) for 4 s; hides after 6 s calm
-  - **Temperature** at 85°C+ on the hottest CPU core, or macOS says the Mac is Hot, for 6 s; hides after 10 s below 80°C
-- Click it (while showing): all three readings (the high one in red), plus **Appear When High** switches for each
+  - **Temperature** at 76°C+ on the hottest CPU core, or macOS says the Mac is Hot, for 6 s; hides after 10 s below 72°C
+- **Flashes** (fades in and out) for 10 s when it appears or when another reading becomes high; keeps flashing only while macOS says memory is critical or the Mac is hot
+- Click it (while showing): all three readings (the high one in red), the **top 3 apps** using CPU and memory (helper and web-page processes grouped under their app, like Activity Monitor), plus **Appear When High** switches for each
 - **Turn Off Mac Health** in its menu. Turn it back on from **NetSpeed's menu → Mac Health**, or `./enable.sh`
 - Runs as a background service (LaunchAgent): starts at login, restarts if it crashes, stays off if you turn it off
 - Levels can be changed without rebuilding: `defaults write local.machealth.menubar tempHigh -float 90` (keys: cpuHigh, cpuCalm, tempHigh, tempCalm, memUsedHigh, memUsedCalm); `defaults delete …` restores the default. `MacHealth --test-trigger` prints how the CPU rule reacts
