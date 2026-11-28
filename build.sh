@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 LABEL=local.machealth.menubar
-DEST="$HOME/Library/Application Support/MacHealth"
+DEST="$HOME/Library/Application Support/MacHealth.noindex"   # .noindex: Spotlight skips it
 APP="$DEST/MacHealth.app"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DOMAIN="gui/$(id -u)"
@@ -12,10 +12,20 @@ DOMAIN="gui/$(id -u)"
 rm -rf build
 mkdir -p build/MacHealth.app/Contents/MacOS
 cp Info.plist build/MacHealth.app/Contents/Info.plist
+mkdir -p build/MacHealth.app/Contents/Resources
+cp AppIcon.icns build/MacHealth.app/Contents/Resources/AppIcon.icns
 swiftc -O -swift-version 5 main.swift -o build/MacHealth.app/Contents/MacOS/MacHealth
-codesign --force --sign - build/MacHealth.app
+# Sign with the fixed "Claude Projects Code Signing" certificate (in the login keychain) so the
+# identity stays the same across rebuilds and macOS keeps permissions. Falls back to ad-hoc.
+IDENTITY="Claude Projects Code Signing"
+if security find-identity -p codesigning | grep -q "$IDENTITY"; then
+    codesign --force --sign "$IDENTITY" build/MacHealth.app
+else
+    codesign --force --sign - build/MacHealth.app
+fi
 
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+rm -rf "$HOME/Library/Application Support/MacHealth/MacHealth.app"   # old location (was indexed by Spotlight)
 mkdir -p "$DEST" "$HOME/Library/LaunchAgents"
 rm -rf "$APP"
 cp -R build/MacHealth.app "$APP"

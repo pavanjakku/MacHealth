@@ -28,5 +28,9 @@ Memory "used" is counted like Activity Monitor: app memory + wired + compressed 
 ./uninstall.sh  # remove completely
 ```
 
-Installed copy: `~/Library/Application Support/MacHealth/MacHealth.app`
+Installed copy: `~/Library/Application Support/MacHealth.noindex/MacHealth.app` (`.noindex` keeps it out of Spotlight, like a system component)
 Service: `~/Library/LaunchAgents/local.machealth.menubar.plist`
+
+## Signing
+
+Built with the self-signed **Claude Projects Code Signing** certificate (login keychain), so the app's identity stays the same across rebuilds and macOS keeps its permissions. Without the certificate, `build.sh` falls back to ad-hoc signing.
