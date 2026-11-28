@@ -128,6 +128,49 @@ func gb(_ bytes: Double) -> String {
     return v < 9.95 ? String(format: "%.1f", v) : String(format: "%.0f", v)
 }
 
+// MARK: - Memory pressure
+
+/// macOS's own memory pressure: 1 = normal, 2 = warning, 4 = critical.
+func readMemoryPressure() -> Int32 {
+    var level: Int32 = 1
+    var size = MemoryLayout<Int32>.size
+    sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0)
+    return level
+}
+
+// MARK: - Alert rules
+
+/// Turns a raw "is it high?" check into a steady on/off signal: it must be high for `onAfter`
+/// readings in a row to switch on, and calm for `offAfter` readings to switch off. That stops
+/// the menu bar item flickering on short spikes.
+struct Trigger {
+    let onAfter: Int
+    let offAfter: Int
+    private(set) var isOn = false
+    private var streak = 0
+
+    init(onAfter: Int, offAfter: Int) { self.onAfter = onAfter; self.offAfter = offAfter }
+
+    mutating func update(high: Bool, calm: Bool) {
+        if isOn {
+            streak = calm ? streak + 1 : 0
+            if streak >= offAfter { isOn = false; streak = 0 }
+        } else {
+            streak = high ? streak + 1 : 0
+            if streak >= onAfter { isOn = true; streak = 0 }
+        }
+    }
+
+    mutating func reset() { isOn = false; streak = 0 }
+}
+
+// Warning levels (readings every 2 s).
+enum Limits {
+    static let cpuHigh = 80.0, cpuCalm = 60.0          // %
+    static let tempHigh = 85.0, tempCalm = 80.0        // °C, hottest CPU core
+    static let memUsedHigh = 90.0, memUsedCalm = 85.0  // %, backup to macOS memory pressure
+}
+
 // MARK: - App
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -137,28 +180,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var cpuPercent = 0.0, cpuUser = 0.0, cpuSystem = 0.0
     private var memory: MemoryInfo?
+    private var pressure: Int32 = 1
     private var temp: (avg: Double, max: Double)?
 
+    // CPU: 6 s above 80% to show, 6 s below 60% to hide.
+    private var cpuTrigger = Trigger(onAfter: 3, offAfter: 3)
+    // Memory: macOS pressure warning (or 90% used) for 4 s to show, 6 s calm to hide.
+    private var memTrigger = Trigger(onAfter: 2, offAfter: 3)
+    // Temperature: 6 s at 85°C+ (or macOS says Hot) to show, 10 s below 80°C to hide.
+    private var tempTrigger = Trigger(onAfter: 3, offAfter: 5)
+
     private let menu = NSMenu()
-    private var cpuItem: NSMenuItem!, memItem: NSMenuItem!, swapItem: NSMenuItem!, tempItem: NSMenuItem!
-    private var showCPUItem: NSMenuItem!, showMemItem: NSMenuItem!, showTempItem: NSMenuItem!
+    private var cpuItem: NSMenuItem!, memItem: NSMenuItem!, tempItem: NSMenuItem!
+    private var watchCPUItem: NSMenuItem!, watchMemItem: NSMenuItem!, watchTempItem: NSMenuItem!
     private var isMenuOpen = false
 
     private let barFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
     private let labelFont = NSFont.systemFont(ofSize: 9, weight: .medium)
     private let defaults = UserDefaults.standard
 
-    private var showCPU: Bool { defaults.object(forKey: "showCPU") as? Bool ?? true }
-    private var showMem: Bool { defaults.object(forKey: "showMemory") as? Bool ?? true }
-    private var showTemp: Bool { defaults.object(forKey: "showTemperature") as? Bool ?? true }
+    private var watchCPU: Bool { defaults.object(forKey: "watchCPU") as? Bool ?? true }
+    private var watchMem: Bool { defaults.object(forKey: "watchMemory") as? Bool ?? true }
+    private var watchTemp: Bool { defaults.object(forKey: "watchTemperature") as? Bool ?? true }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.isVisible = false          // hidden until something runs high
         buildMenu()
         statusItem.menu = menu
 
         lastTicks = readCPUTicks()
-        tick()
         let timer = Timer(timeInterval: 2.0, target: self, selector: #selector(tick),
                           userInfo: nil, repeats: true)
         RunLoop.main.add(timer, forMode: .common)
@@ -178,44 +229,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             lastTicks = now
         }
         memory = readMemory()
+        pressure = readMemoryPressure()
         temp = temps.readTemps()
-        updateTitle()
+
+        updateTriggers()
+        updateStatusItem()
         if isMenuOpen { refreshMenu() }
     }
 
-    // MARK: Menu bar title
+    private var memUsedPercent: Double {
+        guard let m = memory, m.total > 0 else { return 0 }
+        return m.used / m.total * 100
+    }
 
-    private func updateTitle() {
+    private var thermalIsHot: Bool {
+        let s = ProcessInfo.processInfo.thermalState
+        return s == .serious || s == .critical
+    }
+
+    private func updateTriggers() {
+        if watchCPU {
+            cpuTrigger.update(high: cpuPercent >= Limits.cpuHigh, calm: cpuPercent < Limits.cpuCalm)
+        } else { cpuTrigger.reset() }
+
+        if watchMem {
+            memTrigger.update(high: pressure >= 2 || memUsedPercent >= Limits.memUsedHigh,
+                              calm: pressure < 2 && memUsedPercent < Limits.memUsedCalm)
+        } else { memTrigger.reset() }
+
+        if watchTemp {
+            let hottest = temp?.max ?? 0
+            tempTrigger.update(high: hottest >= Limits.tempHigh || thermalIsHot,
+                               calm: hottest < Limits.tempCalm && !thermalIsHot)
+        } else { tempTrigger.reset() }
+    }
+
+    // MARK: Menu bar item: only the readings that are high
+
+    private func updateStatusItem() {
         let title = NSMutableAttributedString()
         func add(label: String?, value: String) {
             if title.length > 0 { title.append(NSAttributedString(string: "  ", attributes: [.font: barFont])) }
-            if let label {
-                title.append(NSAttributedString(string: label, attributes: [.font: labelFont]))
-            }
+            if let label { title.append(NSAttributedString(string: label, attributes: [.font: labelFont])) }
             title.append(NSAttributedString(string: value, attributes: [.font: barFont]))
         }
-        if showCPU { add(label: "CPU", value: String(format: "%.0f%%", cpuPercent)) }
-        if showMem, let m = memory {
-            add(label: "MEM", value: String(format: "%.0f%%", m.used / m.total * 100))
-        }
-        if showTemp {
+        if cpuTrigger.isOn { add(label: "CPU", value: String(format: "%.0f%%", cpuPercent)) }
+        if memTrigger.isOn { add(label: "MEM", value: String(format: "%.0f%%", memUsedPercent)) }
+        if tempTrigger.isOn {
             if let t = temp { add(label: nil, value: String(format: "%.0f°", t.max)) }
             else { add(label: "TEMP", value: thermalStateText()) }
         }
 
-        let button = statusItem.button
-        if title.length == 0 {
-            // Everything hidden: keep a small icon so the menu (and the switches) stay reachable.
-            button?.attributedTitle = NSAttributedString(string: "")
-            button?.image = NSImage(systemSymbolName: "gauge.with.dots.needle.33percent",
-                                    accessibilityDescription: "Mac Health")
-        } else {
-            button?.image = nil
-            button?.attributedTitle = title
+        if title.length > 0 {
+            statusItem.button?.attributedTitle = title
+            statusItem.isVisible = true
+        } else if !isMenuOpen {
+            statusItem.isVisible = false      // all back to normal: go away
         }
     }
 
-    // MARK: Click menu
+    // MARK: Click menu (reachable while the item is showing)
 
     private func row() -> NSMenuItem {
         let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -231,73 +304,82 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return item
     }
 
+    private func heading(_ text: String) {
+        let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        item.attributedTitle = NSAttributedString(
+            string: text, attributes: [.font: barFont, .foregroundColor: NSColor.secondaryLabelColor])
+        menu.addItem(item)
+    }
+
     private func buildMenu() {
         menu.delegate = self
         menu.autoenablesItems = false
 
-        let header = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        header.attributedTitle = NSAttributedString(
-            string: "Mac Health", attributes: [.font: barFont, .foregroundColor: NSColor.secondaryLabelColor])
-        menu.addItem(header)
-
+        heading("Mac Health")
         cpuItem = row()
         memItem = row()
-        swapItem = row()
         tempItem = row()
 
         menu.addItem(.separator())
-        let showHeader = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        showHeader.isEnabled = false
-        showHeader.attributedTitle = NSAttributedString(
-            string: "Show in Menu Bar", attributes: [.font: barFont, .foregroundColor: NSColor.secondaryLabelColor])
-        menu.addItem(showHeader)
-        showCPUItem = toggle("CPU", #selector(toggleCPU))
-        showMemItem = toggle("Memory", #selector(toggleMem))
-        showTempItem = toggle("Temperature", #selector(toggleTemp))
+        heading("Appear When High")
+        watchCPUItem = toggle("CPU above 80%", #selector(toggleCPU))
+        watchMemItem = toggle("Memory under pressure", #selector(toggleMem))
+        watchTempItem = toggle("Temperature above 85°C", #selector(toggleTemp))
 
         menu.addItem(.separator())
         _ = toggle("Turn Off Mac Health", #selector(turnOff))
     }
 
-    private func line(_ label: String, _ value: String, _ detail: String = "") -> NSAttributedString {
+    private func line(_ label: String, _ value: String, _ detail: String, high: Bool) -> NSAttributedString {
         let para = NSMutableParagraphStyle()
         para.tabStops = [NSTextTab(textAlignment: .left, location: 110),
                          NSTextTab(textAlignment: .left, location: 200)]
-        let s = NSMutableAttributedString(string: "\(label)\t\(value)",
-                                          attributes: [.font: barFont, .paragraphStyle: para])
-        if !detail.isEmpty {
-            s.append(NSAttributedString(string: "\t\(detail)", attributes: [
-                .font: barFont, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: para]))
-        }
+        let s = NSMutableAttributedString(string: "\(label)\t", attributes: [.font: barFont, .paragraphStyle: para])
+        s.append(NSAttributedString(string: value, attributes: [
+            .font: barFont, .paragraphStyle: para,
+            .foregroundColor: high ? NSColor.systemRed : NSColor.labelColor]))
+        s.append(NSAttributedString(string: "\t\(detail)", attributes: [
+            .font: barFont, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: para]))
         return s
+    }
+
+    private func pressureText() -> String {
+        switch pressure {
+        case 4: return "critical pressure"
+        case 2: return "pressure warning"
+        default: return "normal pressure"
+        }
     }
 
     private func refreshMenu() {
         cpuItem.attributedTitle = line("CPU", String(format: "%.0f%%", cpuPercent),
-                                       String(format: "user %.0f%% · system %.0f%%", cpuUser, cpuSystem))
+                                       String(format: "user %.0f%% · system %.0f%%", cpuUser, cpuSystem),
+                                       high: cpuTrigger.isOn)
         if let m = memory {
-            memItem.attributedTitle = line("Memory", String(format: "%.0f%%", m.used / m.total * 100),
-                                           "\(gb(m.used)) of \(gb(m.total)) GB")
-            swapItem.attributedTitle = line("Swap", "\(gb(m.swapUsed)) GB")
+            var detail = "\(gb(m.used)) of \(gb(m.total)) GB · \(pressureText())"
+            if m.swapUsed > 0 { detail += " · swap \(gb(m.swapUsed)) GB" }
+            memItem.attributedTitle = line("Memory", String(format: "%.0f%%", memUsedPercent), detail,
+                                           high: memTrigger.isOn)
         }
         if let t = temp {
             tempItem.attributedTitle = line("Temperature", String(format: "%.0f°C", t.max),
-                                            String(format: "avg %.0f° · %@", t.avg, thermalStateText()))
+                                            String(format: "avg %.0f° · %@", t.avg, thermalStateText()),
+                                            high: tempTrigger.isOn)
         } else {
-            tempItem.attributedTitle = line("Temperature", thermalStateText())
+            tempItem.attributedTitle = line("Temperature", thermalStateText(), "", high: tempTrigger.isOn)
         }
-        showCPUItem.state = showCPU ? .on : .off
-        showMemItem.state = showMem ? .on : .off
-        showTempItem.state = showTemp ? .on : .off
+        watchCPUItem.state = watchCPU ? .on : .off
+        watchMemItem.state = watchMem ? .on : .off
+        watchTempItem.state = watchTemp ? .on : .off
     }
 
     func menuWillOpen(_ menu: NSMenu) { isMenuOpen = true; refreshMenu() }
-    func menuDidClose(_ menu: NSMenu) { isMenuOpen = false }
+    func menuDidClose(_ menu: NSMenu) { isMenuOpen = false; updateStatusItem() }
 
-    @objc private func toggleCPU() { defaults.set(!showCPU, forKey: "showCPU"); updateTitle(); refreshMenu() }
-    @objc private func toggleMem() { defaults.set(!showMem, forKey: "showMemory"); updateTitle(); refreshMenu() }
-    @objc private func toggleTemp() { defaults.set(!showTemp, forKey: "showTemperature"); updateTitle(); refreshMenu() }
+    @objc private func toggleCPU() { defaults.set(!watchCPU, forKey: "watchCPU"); refreshMenu() }
+    @objc private func toggleMem() { defaults.set(!watchMem, forKey: "watchMemory"); refreshMenu() }
+    @objc private func toggleTemp() { defaults.set(!watchTemp, forKey: "watchTemperature"); refreshMenu() }
 
     /// Turns Mac Health off, including at future logins. Turn it back on from NetSpeed's menu
     /// or with ./enable.sh.
@@ -315,6 +397,17 @@ signal(SIGTERM, SIG_IGN)
 let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
 termSource.setEventHandler { exit(0) }
 termSource.resume()
+
+// Test hook: `MacHealth --test-trigger` prints how the alert rules react, then exits.
+if CommandLine.arguments.contains("--test-trigger") {
+    var t = Trigger(onAfter: 3, offAfter: 3)
+    let cpu: [Double] = [50, 90, 95, 92, 85, 70, 55, 50, 40, 30]
+    for v in cpu {
+        t.update(high: v >= Limits.cpuHigh, calm: v < Limits.cpuCalm)
+        print(String(format: "CPU %3.0f%% → %@", v, t.isOn ? "SHOW" : "hidden"))
+    }
+    exit(0)
+}
 
 let app = NSApplication.shared
 let delegate = AppDelegate()

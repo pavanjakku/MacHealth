@@ -1,12 +1,16 @@
 # Mac Health
 
-Menu bar CPU, memory and temperature for macOS, built only with Apple's own frameworks. Same look as NetSpeed.
+Menu bar CPU, memory and temperature warnings for macOS, built only with Apple's own frameworks. Same look as NetSpeed.
 
-- Menu bar: `CPU12%  MEM63%  49°` (small labels, 13 pt numbers), updated every 2 seconds
-- Click: CPU (user/system), memory used of total, swap, temperature (hottest + average) and macOS thermal state
-- **Show in Menu Bar** switches for CPU, Memory, Temperature; if all are off, a small gauge icon stays so the menu is reachable
+- **Hidden normally.** Appears in the menu bar only while something runs high, showing just that reading (e.g. `CPU95%` or `91°`), then goes away when it's back to normal
+- Shows when (readings every 2 s, must last a few seconds so short spikes are ignored):
+  - **CPU** above 80% for 6 s; hides after 6 s below 60%
+  - **Memory** when macOS reports memory pressure (or 90%+ used) for 4 s; hides after 6 s calm
+  - **Temperature** at 85°C+ on the hottest CPU core, or macOS says the Mac is Hot, for 6 s; hides after 10 s below 80°C
+- Click it (while showing): all three readings (the high one in red), plus **Appear When High** switches for each
 - **Turn Off Mac Health** in its menu. Turn it back on from **NetSpeed's menu → Mac Health**, or `./enable.sh`
 - Runs as a background service (LaunchAgent): starts at login, restarts if it crashes, stays off if you turn it off
+- Levels live in `enum Limits` in `main.swift`; `MacHealth --test-trigger` prints how the CPU rule reacts
 
 Temperature comes from the M4's CPU die sensors through an undocumented Apple interface (IOHIDEventSystem). If a macOS update removes it, Mac Health shows the thermal state (Normal / Warm / Hot / Critical) instead.
 
