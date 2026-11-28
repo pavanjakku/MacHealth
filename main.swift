@@ -270,7 +270,8 @@ func memoryText(_ bytes: Double) -> String {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
-    private let temps = TemperatureReader()
+    private var temps = TemperatureReader()
+    private var tempMisses = 0
     private var lastTicks: CPUTicks?
 
     private var cpuPercent = 0.0, cpuUser = 0.0, cpuSystem = 0.0
@@ -318,6 +319,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let timer = Timer(timeInterval: 2.0, target: self, selector: #selector(tick),
                           userInfo: nil, repeats: true)
         RunLoop.main.add(timer, forMode: .common)
+
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
+    }
+
+    /// After sleep: reconnect to the temperature sensors and start the CPU count fresh,
+    /// so one long gap can't produce a misleading reading.
+    @objc private func didWake() {
+        temps = TemperatureReader()
+        lastTicks = readCPUTicks()
+        cpuTrigger.reset(); memTrigger.reset(); tempTrigger.reset()
     }
 
     @objc private func tick() {
@@ -336,6 +348,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         memory = readMemory()
         pressure = readMemoryPressure()
         temp = temps.readTemps()
+        if temp == nil {
+            tempMisses += 1
+            if tempMisses % 15 == 0 { temps = TemperatureReader() }   // retry every ~30 s
+        } else { tempMisses = 0 }
 
         updateTriggers()
         updateStatusItem()
@@ -403,8 +419,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let label { title.append(NSAttributedString(string: label, attributes: [.font: labelFont])) }
             title.append(NSAttributedString(string: value, attributes: [.font: barFont]))
         }
-        if cpuTrigger.isOn { add(label: "CPU", value: String(format: "%.0f%%", cpuPercent)) }
-        if memTrigger.isOn { add(label: "MEM", value: String(format: "%.0f%%", memUsedPercent)) }
+        if cpuTrigger.isOn { add(label: "CPU", value: padded(cpuPercent) + "%") }
+        if memTrigger.isOn { add(label: "MEM", value: padded(memUsedPercent) + "%") }
         if tempTrigger.isOn {
             if let t = temp { add(label: nil, value: String(format: "%.0f°", t.max)) }
             else { add(label: "TEMP", value: thermalStateText()) }
@@ -429,6 +445,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             statusItem.isVisible = false      // all back to normal: go away
             stopFlashing()
         }
+    }
+
+    /// Whole number padded to 3 digits with figure spaces (same width as a digit), so the
+    /// item keeps its width as numbers change.
+    private func padded(_ v: Double) -> String {
+        let n = String(format: "%.0f", min(max(v, 0), 999))
+        return String(repeating: "\u{2007}", count: max(0, 3 - n.count)) + n
     }
 
     // MARK: Flashing (fades the item in and out; no colour change)
@@ -487,9 +510,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         heading("Mac Health")
         cpuItem = row()
-        cpuAppItems = (0..<3).map { _ in row() }
+        cpuAppItems = (0..<3).map { _ in let r = row(); r.isHidden = true; return r }
         memItem = row()
-        memAppItems = (0..<3).map { _ in row() }
+        memAppItems = (0..<3).map { _ in let r = row(); r.isHidden = true; return r }
         tempItem = row()
 
         menu.addItem(.separator())
@@ -573,9 +596,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func menuDidClose(_ menu: NSMenu) { isMenuOpen = false; updateStatusItem() }
 
-    @objc private func toggleCPU() { defaults.set(!watchCPU, forKey: "watchCPU"); refreshMenu() }
-    @objc private func toggleMem() { defaults.set(!watchMem, forKey: "watchMemory"); refreshMenu() }
-    @objc private func toggleTemp() { defaults.set(!watchTemp, forKey: "watchTemperature"); refreshMenu() }
+    @objc private func toggleCPU() { defaults.set(!watchCPU, forKey: "watchCPU"); applyNow() }
+    @objc private func toggleMem() { defaults.set(!watchMem, forKey: "watchMemory"); applyNow() }
+    @objc private func toggleTemp() { defaults.set(!watchTemp, forKey: "watchTemperature"); applyNow() }
+
+    private func applyNow() {
+        updateTriggers()
+        updateStatusItem()
+        refreshMenu()
+    }
 
     /// Turns Mac Health off, including at future logins. Turn it back on from NetSpeed's menu
     /// or with ./enable.sh.
