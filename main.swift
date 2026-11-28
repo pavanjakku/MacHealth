@@ -164,11 +164,19 @@ struct Trigger {
     mutating func reset() { isOn = false; streak = 0 }
 }
 
-// Warning levels (readings every 2 s).
+// Warning levels (readings every 2 s). Defaults below; each can be changed without rebuilding, e.g.
+//   defaults write local.machealth.menubar tempHigh -float 90
+// and removed again with `defaults delete local.machealth.menubar tempHigh`.
 enum Limits {
-    static let cpuHigh = 80.0, cpuCalm = 60.0          // %
-    static let tempHigh = 85.0, tempCalm = 80.0        // °C, hottest CPU core
-    static let memUsedHigh = 90.0, memUsedCalm = 85.0  // %, backup to macOS memory pressure
+    private static func value(_ key: String, _ fallback: Double) -> Double {
+        UserDefaults.standard.object(forKey: key) as? Double ?? fallback
+    }
+    static var cpuHigh: Double { value("cpuHigh", 80) }          // %
+    static var cpuCalm: Double { value("cpuCalm", 60) }
+    static var tempHigh: Double { value("tempHigh", 85) }        // °C, hottest CPU core
+    static var tempCalm: Double { value("tempCalm", 80) }
+    static var memUsedHigh: Double { value("memUsedHigh", 90) }  // %, backup to macOS memory pressure
+    static var memUsedCalm: Double { value("memUsedCalm", 85) }
 }
 
 // MARK: - App
@@ -323,9 +331,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
         heading("Appear When High")
-        watchCPUItem = toggle("CPU above 80%", #selector(toggleCPU))
-        watchMemItem = toggle("Memory under pressure", #selector(toggleMem))
-        watchTempItem = toggle("Temperature above 85°C", #selector(toggleTemp))
+        watchCPUItem = toggle("CPU", #selector(toggleCPU))
+        watchMemItem = toggle("Memory", #selector(toggleMem))
+        watchTempItem = toggle("Temperature", #selector(toggleTemp))
 
         menu.addItem(.separator())
         _ = toggle("Turn Off Mac Health", #selector(turnOff))
@@ -369,6 +377,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             tempItem.attributedTitle = line("Temperature", thermalStateText(), "", high: tempTrigger.isOn)
         }
+        watchCPUItem.title = String(format: "CPU above %.0f%%", Limits.cpuHigh)
+        watchMemItem.title = "Memory under pressure"
+        watchTempItem.title = String(format: "Temperature above %.0f°C", Limits.tempHigh)
         watchCPUItem.state = watchCPU ? .on : .off
         watchMemItem.state = watchMem ? .on : .off
         watchTempItem.state = watchTemp ? .on : .off

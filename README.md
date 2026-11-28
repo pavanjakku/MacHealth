@@ -10,7 +10,7 @@ Menu bar CPU, memory and temperature warnings for macOS, built only with Apple's
 - Click it (while showing): all three readings (the high one in red), plus **Appear When High** switches for each
 - **Turn Off Mac Health** in its menu. Turn it back on from **NetSpeed's menu → Mac Health**, or `./enable.sh`
 - Runs as a background service (LaunchAgent): starts at login, restarts if it crashes, stays off if you turn it off
-- Levels live in `enum Limits` in `main.swift`; `MacHealth --test-trigger` prints how the CPU rule reacts
+- Levels can be changed without rebuilding: `defaults write local.machealth.menubar tempHigh -float 90` (keys: cpuHigh, cpuCalm, tempHigh, tempCalm, memUsedHigh, memUsedCalm); `defaults delete …` restores the default. `MacHealth --test-trigger` prints how the CPU rule reacts
 
 Temperature comes from the M4's CPU die sensors through an undocumented Apple interface (IOHIDEventSystem). If a macOS update removes it, Mac Health shows the thermal state (Normal / Warm / Hot / Critical) instead.
 
