@@ -14,7 +14,13 @@ mkdir -p build/MacHealth.app/Contents/MacOS
 cp Info.plist build/MacHealth.app/Contents/Info.plist
 mkdir -p build/MacHealth.app/Contents/Resources
 cp AppIcon.icns build/MacHealth.app/Contents/Resources/AppIcon.icns
-swiftc -O -swift-version 5 main.swift -o build/MacHealth.app/Contents/MacOS/MacHealth
+# One app for every Mac: built for Apple chips and Intel, joined into a universal binary.
+# MIN must match LSMinimumSystemVersion in Info.plist.
+MIN=26.0
+swiftc -O -swift-version 5 -target arm64-apple-macos$MIN main.swift -o build/MacHealth-arm64
+swiftc -O -swift-version 5 -target x86_64-apple-macos$MIN main.swift -o build/MacHealth-x86_64
+lipo -create build/MacHealth-arm64 build/MacHealth-x86_64 -output build/MacHealth.app/Contents/MacOS/MacHealth
+rm -f build/MacHealth-arm64 build/MacHealth-x86_64
 # Sign with the fixed "Claude Projects Code Signing" certificate (in the login keychain) so the
 # identity stays the same across rebuilds and macOS keeps permissions. Falls back to ad-hoc.
 IDENTITY="Claude Projects Code Signing"

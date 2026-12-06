@@ -19,6 +19,67 @@ After sleep it reconnects to the temperature sensors and starts the CPU count fr
 
 Memory "used" is counted like Activity Monitor: app memory + wired + compressed (not file cache).
 
+## At a glance
+
+- **What it is:** a menu bar warning that appears only when your Mac is struggling (CPU, memory or temperature) and disappears when it's fine again.
+- **Calm:** short spikes are ignored; each reading must stay high for a while before it shows.
+- **Click it** for the current CPU, memory and temperature, and switches for what to watch.
+- **Intel Macs:** the temperature sensors it reads exist only on Apple chips, so on Intel it shows macOS's own Normal / Warm / Hot reading instead of degrees.
+- Built only with Apple's frameworks, one source file, same look as NetSpeed.
+
+## Requirements
+
+- A Mac with **macOS 26 Tahoe or later**: Apple chip (M1 and newer) or Intel. One universal app runs on both.
+- Apple's free **Command Line Tools**, to build it (no full Xcode needed). Check with `xcode-select -p`; if that prints an error, install them with `xcode-select --install` and click Install.
+- Nothing else: no Homebrew, no third-party code. Everything is built from the source in this repository on your own Mac.
+
+## Install, step by step
+
+1. Open **Terminal** (Applications → Utilities → Terminal).
+2. Make sure the Command Line Tools are there (see Requirements):
+   ```bash
+   xcode-select -p || xcode-select --install
+   ```
+3. Download this project:
+   ```bash
+   git clone https://github.com/pavanjakku/MacHealth.git
+   cd MacHealth
+   ```
+   (No git? On this repository's GitHub page click **Code → Download ZIP**, double-click the zip, then `cd` into the unzipped folder.)
+4. Build and install it:
+   ```bash
+   ./build.sh
+   ```
+   This compiles `main.swift` for Apple chips and Intel, copies the app to `~/Library/Application Support/MacHealth.noindex/`, and installs a background service (`~/Library/LaunchAgents/local.machealth.menubar.plist`) that starts it now and at every login, and restarts it if it ever quits. It ends with `Installed and started local.machealth.menubar`.
+5. Nothing appears yet, on purpose: Mac Health only shows in the menu bar while the CPU, memory or temperature runs high, then hides again.
+
+That's it. There is no Dock icon and nothing in Applications or Launchpad: it runs like a built-in part of macOS.
+
+### Turn it off or on (nothing deleted)
+
+```bash
+./disable.sh   # off now and at login
+./enable.sh    # back on
+```
+
+### Update to a newer version
+
+```bash
+cd MacHealth
+git pull
+./build.sh
+```
+
+### Remove it
+
+```bash
+./uninstall.sh
+```
+
+---
+
+**Everything below is the full detail: how each part behaves, why, and how it was tested.**
+
 ## Commands
 
 ```bash
@@ -34,3 +95,7 @@ Service: `~/Library/LaunchAgents/local.machealth.menubar.plist`
 ## Signing
 
 Built with the self-signed **Claude Projects Code Signing** certificate (login keychain), so the app's identity stays the same across rebuilds and macOS keeps its permissions. Without the certificate, `build.sh` falls back to ad-hoc signing.
+
+## Every Mac
+
+One universal app for Apple chips and Intel, macOS 26 Tahoe or later (`build.sh` builds both and joins them with `lipo`; `MIN` there must match `LSMinimumSystemVersion` in Info.plist). On Intel Macs the temperature sensors it reads are not there, so it shows macOS's own Normal / Warm / Hot reading instead of degrees.
