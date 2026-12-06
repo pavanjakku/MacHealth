@@ -19,6 +19,11 @@ After sleep it reconnects to the temperature sensors and starts the CPU count fr
 
 Memory "used" is counted like Activity Monitor: app memory + wired + compressed (not file cache).
 
+<p align="center">
+  <img src="docs/menubar.png" width="76" alt="Mac Health in the menu bar showing CPU 13%"><br>
+  <em>In the menu bar only while something runs high (shown here with the CPU limit lowered for the picture)</em>
+</p>
+
 ## At a glance
 
 - **What it is:** a menu bar warning that appears only when your Mac is struggling (CPU, memory or temperature) and disappears when it's fine again.
@@ -101,3 +106,7 @@ Service: `~/Library/LaunchAgents/local.machealth.menubar.plist`
 ## Every Mac
 
 One universal app for Apple chips and Intel, macOS 26 Tahoe or later (`build.sh` builds both and joins them with `lipo`; `MIN` there must match `LSMinimumSystemVersion` in Info.plist). On Intel Macs the temperature sensors it reads are not there, so it shows macOS's own Normal / Warm / Hot reading instead of degrees.
+
+## Licence
+
+MIT: free to use, change and share, keeping the copyright notice. See [LICENSE](LICENSE).
